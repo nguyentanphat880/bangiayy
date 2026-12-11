@@ -1,3 +1,6 @@
+// ==========================================
+// 1. NẠP THƯ VIỆN & KHỞI TẠO SERVER EXPRESS
+// ==========================================
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
@@ -7,13 +10,20 @@ const fs = require('fs');
 const path = require('path');
 
 const app = express();
-const PORT = 3000;
+const PORT = 3000; // Cổng chạy của server backend
 
+
+// ==========================================
+// 2. CẤU HÌNH THƯ MỤC UPLOAD ẢNH (MULTER)
+// ==========================================
+
+// Tạo thư mục "uploads" nếu chưa tồn tại
 const uploadDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
+// Cấu hình lưu file ảnh vào thư mục uploads và đặt tên không bị trùng
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
   filename: (req, file, cb) => {
@@ -23,25 +33,40 @@ const storage = multer.diskStorage({
   },
 });
 
+// Giới hạn dung lượng file ảnh tối đa 15MB
 const upload = multer({
   storage,
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
+
+// ==========================================
+// 3. MIDDLEWARE & KẾT NỐI MONGODB ATLAS
+// ==========================================
+
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// Cho phép truy cập trực tiếp ảnh trong thư mục /uploads qua URL
 app.use('/uploads', express.static(uploadDir));
 
+// Chuỗi kết nối MongoDB Atlas
 const MONGO_URI =
   'mongodb+srv://hheeheha_db_user:BbKIBRWIRjTEMTiN@cluster0.j3rremb.mongodb.net/shop_db?retryWrites=true&w=majority';
 
+// Kết nối tới MongoDB
 mongoose
   .connect(MONGO_URI)
   .then(() => console.log('Đã kết nối MongoDB thành công!'))
   .catch((err) => console.error('Lỗi kết nối MongoDB:', err));
 
-// Schema tài khoản người dùng (phân quyền admin / customer + avatar)
+
+// ==========================================
+// 4. SCHEMA & API NGƯỜI DÙNG (USER AUTH)
+// ==========================================
+
+// Schema người dùng: họ tên, email, mật khẩu đã băm, quyền admin/customer, avatar
 const UserSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -55,13 +80,15 @@ const UserSchema = new mongoose.Schema(
 
 const User = mongoose.model('User', UserSchema);
 
-// API đăng ký tài khoản
+// API đăng ký tài khoản mới
 app.post('/api/auth/register', async (req, res) => {
   try {
     const { name, email, password, role, avatar } = req.body || {};
+
     if (!name?.trim() || !email?.trim() || !password) {
       return res.status(400).json({ error: 'Vui lòng nhập đầy đủ họ tên, email và mật khẩu' });
     }
+
     if (String(password).length < 6) {
       return res.status(400).json({ error: 'Mật khẩu phải ít nhất 6 ký tự' });
     }
@@ -96,10 +123,11 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-// API đăng nhập
+// API đăng nhập tài khoản
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body || {};
+
     if (!email?.trim() || !password) {
       return res.status(400).json({ error: 'Vui lòng nhập email và mật khẩu' });
     }
@@ -130,10 +158,11 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-// API cập nhật ảnh avatar cho tài khoản
+// API cập nhật ảnh đại diện (avatar) theo ID người dùng
 app.put('/api/users/:id/avatar', async (req, res) => {
   try {
     const { avatar } = req.body || {};
+
     if (!avatar || typeof avatar !== 'string') {
       return res.status(400).json({ error: 'Thiếu đường dẫn ảnh avatar' });
     }
@@ -161,7 +190,12 @@ app.put('/api/users/:id/avatar', async (req, res) => {
   }
 });
 
-// Schema báo cáo comment sai sự thật
+
+// ==========================================
+// 5. SCHEMA SẢN PHẨM, ĐÁNH GIÁ & BÁO CÁO
+// ==========================================
+
+// Schema lưu lượt báo cáo bình luận sai sự thật
 const ReportSchema = new mongoose.Schema({
   userId: { type: String, required: true },
   userName: { type: String, default: 'Người dùng' },
@@ -169,7 +203,7 @@ const ReportSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
-// Schema đánh giá + sản phẩm giày
+// Schema đánh giá sao (1-5) và bình luận của sản phẩm
 const ReviewSchema = new mongoose.Schema({
   userId: { type: String, default: '' },
   userName: { type: String, default: 'Khách hàng' },
@@ -182,6 +216,7 @@ const ReviewSchema = new mongoose.Schema({
   updatedAt: { type: Date },
 });
 
+// Schema sản phẩm giày
 const ProductSchema = new mongoose.Schema(
   {
     name: String,
@@ -197,6 +232,11 @@ const ProductSchema = new mongoose.Schema(
 );
 
 const Product = mongoose.model('Product', ProductSchema);
+
+
+// ==========================================
+// 6. DỮ LIỆU MẪU ĐỂ SEED SẢN PHẨM GIÀY
+// ==========================================
 
 const SHOE_SEED_LIST = [
   {
@@ -321,7 +361,12 @@ const SHOE_SEED_LIST = [
   },
 ];
 
-// API upload ảnh
+
+// ==========================================
+// 7. API UPLOAD ẢNH & QUẢN LÝ SẢN PHẨM
+// ==========================================
+
+// API upload ảnh từ file hoặc chuỗi base64, trả về đường dẫn URL ảnh
 app.post('/api/upload', upload.single('image'), (req, res) => {
   try {
     if (req.file) {
@@ -349,7 +394,7 @@ app.post('/api/upload', upload.single('image'), (req, res) => {
   }
 });
 
-// Xóa sạch toàn bộ sản phẩm cũ
+// API xóa toàn bộ sản phẩm
 app.delete('/api/products/all', async (req, res) => {
   try {
     const result = await Product.deleteMany({});
@@ -359,7 +404,7 @@ app.delete('/api/products/all', async (req, res) => {
   }
 });
 
-// Xóa dữ liệu cũ & bơm 10 mẫu giày
+// API xóa dữ liệu cũ và nạp lại 10 mẫu giày
 app.post('/api/products/seed-shoes', async (req, res) => {
   try {
     await Product.deleteMany({});
@@ -374,7 +419,7 @@ app.post('/api/products/seed-shoes', async (req, res) => {
   }
 });
 
-// API lấy danh sách sản phẩm
+// API lấy danh sách tất cả sản phẩm giày
 app.get('/api/products', async (req, res) => {
   try {
     const items = await Product.find();
@@ -385,7 +430,7 @@ app.get('/api/products', async (req, res) => {
   }
 });
 
-// API thêm sản phẩm mới
+// API thêm một sản phẩm giày mới
 app.post('/api/products', async (req, res) => {
   try {
     const created = await Product.create(req.body);
@@ -396,7 +441,12 @@ app.post('/api/products', async (req, res) => {
   }
 });
 
-// API gửi đánh giá sao + bình luận cho từng sản phẩm
+
+// ==========================================
+// 8. API ĐÁNH GIÁ, SỬA, LIKE & BÁO CÁO BÌNH LUẬN
+// ==========================================
+
+// API gửi đánh giá sao và bình luận cho sản phẩm
 app.post('/api/products/:id/reviews', async (req, res) => {
   try {
     const { userId, userName, userAvatar, rating, comment } = req.body || {};
@@ -405,6 +455,7 @@ app.post('/api/products/:id/reviews', async (req, res) => {
     if (!numRating || numRating < 1 || numRating > 5) {
       return res.status(400).json({ error: 'Vui lòng chọn số sao từ 1 đến 5' });
     }
+
     if (!comment || !String(comment).trim()) {
       return res.status(400).json({ error: 'Vui lòng nhập nội dung bình luận' });
     }
@@ -433,13 +484,15 @@ app.post('/api/products/:id/reviews', async (req, res) => {
   }
 });
 
-// API sửa bình luận — CHỈ chính chủ (userId trùng người tạo) mới được sửa
+// API sửa bình luận (chỉ chính chủ có userId trùng mới sửa được)
 app.put('/api/products/:id/reviews/:reviewId', async (req, res) => {
   try {
     const { userId, comment, rating } = req.body || {};
+
     if (!userId) {
       return res.status(401).json({ error: 'Thiếu thông tin tài khoản' });
     }
+
     if (!comment || !String(comment).trim()) {
       return res.status(400).json({ error: 'Nội dung bình luận không được để trống' });
     }
@@ -477,10 +530,11 @@ app.put('/api/products/:id/reviews/:reviewId', async (req, res) => {
   }
 });
 
-// API thích / bỏ thích bình luận
+// API thích hoặc bỏ thích bình luận
 app.post('/api/products/:id/reviews/:reviewId/like', async (req, res) => {
   try {
     const { userId } = req.body || {};
+
     if (!userId) {
       return res.status(401).json({ error: 'Vui lòng đăng nhập để thích bình luận' });
     }
@@ -513,10 +567,11 @@ app.post('/api/products/:id/reviews/:reviewId/like', async (req, res) => {
   }
 });
 
-// API báo cáo (report) bình luận sai sự thật
+// API báo cáo bình luận sai sự thật
 app.post('/api/products/:id/reviews/:reviewId/report', async (req, res) => {
   try {
     const { userId, userName, reason } = req.body || {};
+
     if (!userId) {
       return res.status(401).json({ error: 'Vui lòng đăng nhập để báo cáo bình luận' });
     }
@@ -557,10 +612,11 @@ app.post('/api/products/:id/reviews/:reviewId/report', async (req, res) => {
   }
 });
 
-// API xóa bình luận vi phạm (dành cho Admin)
+// API xóa bình luận vi phạm (chỉ tài khoản role === 'admin' mới được xóa)
 app.delete('/api/products/:id/reviews/:reviewId', async (req, res) => {
   try {
     const { userId } = req.body || {};
+
     if (!userId) {
       return res.status(401).json({ error: 'Thiếu thông tin tài khoản' });
     }
@@ -589,7 +645,12 @@ app.delete('/api/products/:id/reviews/:reviewId', async (req, res) => {
   }
 });
 
-// API cập nhật sản phẩm theo ID
+
+// ==========================================
+// 9. API SỬA / XÓA SẢN PHẨM & KHỞI ĐỘNG SERVER
+// ==========================================
+
+// API cập nhật thông tin sản phẩm theo ID
 app.put('/api/products/:id', async (req, res) => {
   try {
     const updated = await Product.findByIdAndUpdate(
@@ -597,9 +658,11 @@ app.put('/api/products/:id', async (req, res) => {
       req.body,
       { new: true, runValidators: true }
     );
+
     if (!updated) {
       return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     }
+
     res.json(updated);
   } catch (err) {
     console.error('Lỗi cập nhật sản phẩm:', err);
@@ -611,9 +674,11 @@ app.put('/api/products/:id', async (req, res) => {
 app.delete('/api/products/:id', async (req, res) => {
   try {
     const deleted = await Product.findByIdAndDelete(req.params.id);
+
     if (!deleted) {
       return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     }
+
     res.json({ message: 'Đã xóa thành công', id: deleted._id });
   } catch (err) {
     console.error('Lỗi xóa sản phẩm:', err);
@@ -621,6 +686,9 @@ app.delete('/api/products/:id', async (req, res) => {
   }
 });
 
+// Khởi động server lắng nghe ở cổng PORT
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server đang chạy tại http://localhost:${PORT}`);
 });
+
+

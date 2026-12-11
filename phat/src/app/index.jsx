@@ -17,8 +17,10 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
+// Chiều rộng màn hình để tính kích thước slide ảnh chi tiết sản phẩm
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
+// Địa chỉ API backend (sửa IP cho khớp máy chạy server Node.js/MongoDB)
 const SERVER_BASE_URL = 'http://192.168.1.17:3000';
 const API_URL = `${SERVER_BASE_URL}/api/products`;
 const UPLOAD_URL = `${SERVER_BASE_URL}/api/upload`;
@@ -26,6 +28,7 @@ const LOGIN_URL = `${SERVER_BASE_URL}/api/auth/login`;
 const REGISTER_URL = `${SERVER_BASE_URL}/api/auth/register`;
 const USERS_URL = `${SERVER_BASE_URL}/api/users`;
 
+// Ảnh dự phòng và danh mục giày
 const DEFAULT_SHOE_IMAGE =
   'https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=800&q=80';
 const SHOP_BANNER_IMAGE =
@@ -34,6 +37,7 @@ const SHOP_BANNER_IMAGE =
 const SHOE_SIZES = ['36', '37', '38', '39', '40', '41', '42', '43', '44'];
 const SHOE_CATEGORIES = ['Tất cả', 'Sneaker', 'Chạy bộ', 'Sandal', 'Giày da'];
 
+// Các lý do báo cáo bình luận sai sự thật
 const REPORT_REASONS = [
   'Thông tin sai sự thật / bịa đặt',
   'Đánh giá ảo / dìm hàng không đúng thực tế',
@@ -41,11 +45,13 @@ const REPORT_REASONS = [
   'Ngôn từ xúc phạm / phản cảm',
 ];
 
+// Định dạng tiền tệ VNĐ
 function formatMoney(price) {
   const num = Number(price) || 0;
   return `${num.toLocaleString('vi-VN')}đ`;
 }
 
+// Chuẩn hóa nguồn ảnh cho thẻ <Image />
 function getImageSource(img) {
   if (!img) return { uri: DEFAULT_SHOE_IMAGE };
   if (typeof img === 'string') return { uri: img };
@@ -53,6 +59,7 @@ function getImageSource(img) {
   return img;
 }
 
+// Tính điểm sao trung bình và tổng số lượt đánh giá
 function getRatingStats(reviews = []) {
   const list = Array.isArray(reviews) ? reviews : [];
   if (list.length === 0) {
@@ -65,11 +72,13 @@ function getRatingStats(reviews = []) {
   };
 }
 
+// Hiển thị chuỗi sao ★ / ☆ theo số sao từ 1 đến 5
 function renderStarsText(rating) {
   const r = Math.max(1, Math.min(5, Math.round(Number(rating) || 5)));
   return '★'.repeat(r) + '☆'.repeat(5 - r);
 }
 
+// Gộp ảnh chính và danh sách ảnh phụ thành mảng URI duy nhất
 function buildGalleryList(shoe) {
   const list = [];
   if (shoe?.image) list.push(shoe.image);
@@ -83,6 +92,7 @@ function buildGalleryList(shoe) {
   return list;
 }
 
+// Card hiển thị từng mẫu giày trên lưới 2 cột
 function ShoeCard({ shoe, onPress }) {
   const stats = getRatingStats(shoe.reviews);
   return (
@@ -132,6 +142,7 @@ export default function Home() {
   const detailScrollRef = useRef(null);
   const galleryListRef = useRef(null);
 
+  // Danh sách giày, trạng thái tải & sản phẩm đang xem chi tiết
   const [shoes, setShoes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -139,15 +150,13 @@ export default function Home() {
   const [activeGalleryIndex, setActiveGalleryIndex] = useState(0);
   const [uploadingImage, setUploadingImage] = useState(false);
 
-  // Size giày & Giỏ hàng: mảng [{ product, size, quantity }] + Lịch sử đơn hàng
+  // Size giày, giỏ hàng và lịch sử đơn mua
   const [selectedSize, setSelectedSize] = useState('40');
   const [cartItems, setCartItems] = useState([]);
   const [orders, setOrders] = useState([]);
-
-  // Số lượng đặt mua (+ / - hoặc gõ 100)
   const [quantity, setQuantity] = useState(1);
 
-  // Đánh giá sao, bình luận, sửa comment của chính mình, thích & báo cáo sai sự thật
+  // Đánh giá sao, bình luận, sửa bình luận, like và báo cáo vi phạm
   const [starFilter, setStarFilter] = useState(0);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
@@ -158,22 +167,22 @@ export default function Home() {
   const [editingReviewRating, setEditingReviewRating] = useState(5);
   const [savingReviewEdit, setSavingReviewEdit] = useState(false);
 
-  // Modal báo cáo (report) bình luận sai sự thật
+  // Modal báo cáo bình luận sai sự thật
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [reportingReview, setReportingReview] = useState(null);
   const [selectedReportReason, setSelectedReportReason] = useState(REPORT_REASONS[0]);
   const [customReportNote, setCustomReportNote] = useState('');
   const [submittingReport, setSubmittingReport] = useState(false);
 
-  // Tab dưới cùng: 'home' | 'cart' | 'me'
+  // Tab điều hướng chính: 'home' | 'cart' | 'me'
   const [activeTab, setActiveTab] = useState('home');
 
-  // Tìm kiếm, lọc loại giày & sắp xếp
+  // Tìm kiếm, lọc theo loại và sắp xếp theo giá
   const [searchText, setSearchText] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('Tất cả');
   const [sortMode, setSortMode] = useState('default'); // 'default' | 'asc' | 'desc'
 
-  // State tài khoản người dùng & phân quyền
+  // Tài khoản người dùng & phân quyền ('admin' | 'customer')
   const [currentUser, setCurrentUser] = useState(null);
   const isAdmin = currentUser?.role === 'admin';
 
@@ -186,7 +195,7 @@ export default function Home() {
   const [authAvatar, setAuthAvatar] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  // State cho Modal THÊM giày mới (chỉ Admin)
+  // State Modal THÊM giày mới (chỉ Admin)
   const [addVisible, setAddVisible] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
@@ -198,7 +207,7 @@ export default function Home() {
   const [newExtraInput, setNewExtraInput] = useState('');
   const [newDescription, setNewDescription] = useState('');
 
-  // State cho Modal SỬA giày (chỉ Admin)
+  // State Modal SỬA giày (chỉ Admin)
   const [editVisible, setEditVisible] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editName, setEditName] = useState('');
@@ -210,9 +219,10 @@ export default function Home() {
   const [editExtraImages, setEditExtraImages] = useState([]);
   const [editExtraInput, setEditExtraInput] = useState('');
 
-  // State cho XÓA giày (chỉ Admin)
+  // State XÓA giày (chỉ Admin)
   const [deleting, setDeleting] = useState(false);
 
+  // Lấy danh sách giày từ backend API
   const loadShoes = async () => {
     try {
       setErrorMsg('');
@@ -232,6 +242,7 @@ export default function Home() {
     loadShoes();
   }, []);
 
+  // Lọc và sắp xếp danh sách giày hiển thị trên trang chủ
   const displayedShoes = useMemo(() => {
     const q = searchText.trim().toLowerCase();
     let list = shoes.filter((item) => {
@@ -255,7 +266,7 @@ export default function Home() {
     return list;
   }, [shoes, searchText, categoryFilter, sortMode]);
 
-  // Danh sách sản phẩm tương tự cho đôi giày đang mở
+  // Gợi ý tối đa 6 sản phẩm tương tự theo loại và chênh lệch giá
   const similarShoes = useMemo(() => {
     if (!selectedShoe) return [];
     const currentId = String(selectedShoe._id || selectedShoe.id || '');
@@ -284,6 +295,7 @@ export default function Home() {
     return [...sameCategory.sort(byPriceDiff), ...otherCategory.sort(byPriceDiff)].slice(0, 6);
   }, [shoes, selectedShoe]);
 
+  // Tổng số đôi và tổng tiền trong giỏ hàng
   const totalCartCount = useMemo(
     () => cartItems.reduce((sum, entry) => sum + entry.quantity, 0),
     [cartItems]
@@ -301,6 +313,7 @@ export default function Home() {
   const buildCartEntryKey = (shoe, size) =>
     `${String(shoe._id || shoe.name)}__size_${size || '40'}`;
 
+  // Thêm giày theo size và số lượng vào giỏ hàng
   const handleAddToCart = (shoe, size, qtyToAdd) => {
     if (!shoe) return;
     const key = buildCartEntryKey(shoe, size);
@@ -337,6 +350,7 @@ export default function Home() {
     );
   };
 
+  // Tăng/giảm số lượng sản phẩm trong giỏ hàng
   const handleUpdateCartQty = (entryKey, delta) => {
     setCartItems((prev) =>
       prev
@@ -348,12 +362,14 @@ export default function Home() {
     );
   };
 
+  // Xóa một dòng sản phẩm khỏi giỏ hàng
   const handleRemoveCartItem = (entryKey) => {
     setCartItems((prev) =>
       prev.filter((entry) => buildCartEntryKey(entry.product, entry.size) !== entryKey)
     );
   };
 
+  // Lưu bản ghi đơn hàng mới vào lịch sử
   const createOrderRecord = (itemsList, totalQty, totalAmt) => {
     const newOrder = {
       id: `DH${Date.now().toString().slice(-6)}`,
@@ -367,6 +383,7 @@ export default function Home() {
     setOrders((prev) => [newOrder, ...prev]);
   };
 
+  // Đặt hàng toàn bộ giỏ hàng
   const handleCheckoutCart = () => {
     if (cartItems.length === 0) return;
     Alert.alert(
@@ -386,6 +403,7 @@ export default function Home() {
     );
   };
 
+  // Mua ngay trực tiếp một sản phẩm đang chọn
   const handleBuyNowSingle = (shoe, size, qty, totalAmt) => {
     Alert.alert(
       'Xác nhận mua ngay',
@@ -403,6 +421,7 @@ export default function Home() {
     );
   };
 
+  // Mở màn hình chi tiết và reset các state tạm của sản phẩm trước đó
   const openDetail = (shoe) => {
     setSelectedShoe(shoe);
     setSelectedSize('40');
@@ -419,11 +438,17 @@ export default function Home() {
     }, 50);
   };
 
+  // Chọn ảnh thumbnail để cuộn slide ảnh lớn
   const handleSelectGalleryIndex = (idx) => {
     setActiveGalleryIndex(idx);
-    galleryListRef.current?.scrollToIndex({ index: idx, animated: true });
+    galleryListRef.current?.scrollToIndex({
+      index: idx,
+      animated: true,
+      viewPosition: 0,
+    });
   };
 
+  // Cập nhật chỉ số ảnh hiện tại khi vuốt ngang slide
   const handleGalleryMomentumEnd = (event) => {
     const offsetX = event?.nativeEvent?.contentOffset?.x || 0;
     const nextIdx = Math.round(offsetX / SCREEN_WIDTH);
@@ -432,6 +457,7 @@ export default function Home() {
     }
   };
 
+  // Điều chỉnh số lượng đặt mua
   const handleDecreaseQty = () => {
     setQuantity((prev) => (prev > 1 ? prev - 1 : 1));
   };
@@ -450,6 +476,7 @@ export default function Home() {
     setQuantity(parsed > 0 ? parsed : 1);
   };
 
+  // Mở modal đăng nhập hoặc đăng ký
   const openAuthModal = (register = false) => {
     setIsRegisterMode(register);
     setAuthName('');
@@ -460,6 +487,7 @@ export default function Home() {
     setAuthVisible(true);
   };
 
+  // Gửi đánh giá sao và bình luận mới lên MongoDB
   const handleSubmitReview = async () => {
     if (!currentUser) {
       Alert.alert(
@@ -517,6 +545,7 @@ export default function Home() {
     }
   };
 
+  // Bắt đầu sửa bình luận của chính người dùng đang đăng nhập
   const startEditReview = (rev) => {
     if (!currentUser?._id || String(rev.userId) !== String(currentUser._id)) {
       Alert.alert('Không được phép', 'Bạn chỉ có thể sửa bình luận do chính tài khoản của bạn viết.');
@@ -527,6 +556,7 @@ export default function Home() {
     setEditingReviewRating(Number(rev.rating) || 5);
   };
 
+  // Lưu nội dung bình luận đã chỉnh sửa lên MongoDB
   const handleSaveReviewEdit = async (reviewId) => {
     if (!currentUser?._id || !selectedShoe?._id) return;
     if (!editingReviewText.trim()) {
@@ -566,6 +596,7 @@ export default function Home() {
     }
   };
 
+  // Bật/tắt lượt thích cho bình luận
   const handleToggleLikeReview = async (reviewId) => {
     if (!currentUser?._id) {
       Alert.alert(
@@ -603,6 +634,7 @@ export default function Home() {
     }
   };
 
+  // Mở modal báo cáo bình luận vi phạm / sai sự thật
   const openReportModal = (rev) => {
     if (!currentUser?._id) {
       Alert.alert(
@@ -621,6 +653,7 @@ export default function Home() {
     setReportModalVisible(true);
   };
 
+  // Gửi báo cáo bình luận lên server
   const handleSubmitReport = async () => {
     if (!currentUser?._id || !selectedShoe?._id || !reportingReview?._id) return;
     const finalReason = customReportNote.trim()
@@ -662,6 +695,7 @@ export default function Home() {
     }
   };
 
+  // Admin xóa bình luận vi phạm khỏi MongoDB
   const handleAdminDeleteReview = (rev) => {
     if (!isAdmin || !selectedShoe?._id || !rev?._id) return;
 
@@ -704,6 +738,7 @@ export default function Home() {
     );
   };
 
+  // Kiểm tra quyền Admin trước khi thêm, sửa hoặc xóa sản phẩm
   const requireAdmin = (actionCallback) => {
     if (!currentUser) {
       Alert.alert(
@@ -728,6 +763,7 @@ export default function Home() {
     actionCallback();
   };
 
+  // Xử lý đăng nhập / đăng ký tài khoản
   const handleAuthSubmit = async () => {
     if (!authEmail.trim() || !authPassword || (isRegisterMode && !authName.trim())) {
       Alert.alert('Thiếu thông tin', 'Vui lòng nhập đủ thông tin tài khoản nhé.');
@@ -781,6 +817,7 @@ export default function Home() {
     }
   };
 
+  // Đăng xuất tài khoản hiện tại
   const handleLogout = () => {
     Alert.alert('Đăng xuất', 'Bạn muốn đăng xuất khỏi tài khoản hiện tại?', [
       { text: 'Hủy', style: 'cancel' },
@@ -792,6 +829,7 @@ export default function Home() {
     ]);
   };
 
+  // Upload ảnh (base64) lên backend để nhận URL ảnh lưu trữ
   const uploadAssetToServer = async (asset) => {
     if (!asset?.base64) {
       throw new Error('Không lấy được dữ liệu ảnh từ thiết bị');
@@ -824,6 +862,7 @@ export default function Home() {
     }
   };
 
+  // Chụp ảnh từ camera và upload lên server
   const handleTakePhoto = async (onCaptured, squareCrop = false) => {
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -853,6 +892,7 @@ export default function Home() {
     }
   };
 
+  // Chọn ảnh từ thư viện thiết bị và upload lên server
   const handlePickFromLibrary = async (onCaptured, squareCrop = false) => {
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -879,6 +919,7 @@ export default function Home() {
     }
   };
 
+  // Lưu avatar mới của người dùng lên MongoDB
   const saveAvatarToUser = async (avatarUrl) => {
     if (!currentUser?._id) return;
     try {
@@ -901,6 +942,7 @@ export default function Home() {
     }
   };
 
+  // Chọn nguồn ảnh đổi avatar (camera hoặc thư viện)
   const handleChangeAvatar = () => {
     if (!currentUser) {
       openAuthModal(false);
@@ -920,6 +962,7 @@ export default function Home() {
     ]);
   };
 
+  // Mở modal thêm sản phẩm giày mới (quyền Admin)
   const openAddModal = () => {
     requireAdmin(() => {
       setNewName('');
@@ -934,6 +977,7 @@ export default function Home() {
     });
   };
 
+  // Thêm link ảnh phụ vào danh sách khi tạo mới
   const handleAppendNewExtraUrl = () => {
     const trimmed = newExtraInput.trim();
     if (!trimmed) return;
@@ -941,6 +985,7 @@ export default function Home() {
     setNewExtraInput('');
   };
 
+  // Gửi yêu cầu tạo sản phẩm giày mới lên MongoDB
   const handleCreateShoe = async () => {
     if (!isAdmin) {
       setAddVisible(false);
@@ -991,6 +1036,7 @@ export default function Home() {
     }
   };
 
+  // Mở modal sửa thông tin giày (quyền Admin)
   const openEditModal = (shoe) => {
     requireAdmin(() => {
       const mainImg = typeof shoe.image === 'string' ? shoe.image : '';
@@ -1007,6 +1053,7 @@ export default function Home() {
     });
   };
 
+  // Thêm link ảnh phụ vào danh sách khi chỉnh sửa
   const handleAppendEditExtraUrl = () => {
     const trimmed = editExtraInput.trim();
     if (!trimmed) return;
@@ -1014,6 +1061,7 @@ export default function Home() {
     setEditExtraInput('');
   };
 
+  // Lưu thay đổi thông tin giày lên MongoDB
   const handleUpdateShoe = async () => {
     if (!isAdmin) {
       setEditVisible(false);
@@ -1072,6 +1120,7 @@ export default function Home() {
     }
   };
 
+  // Xóa sản phẩm giày khỏi MongoDB (quyền Admin)
   const handleDeleteShoe = (shoe) => {
     requireAdmin(() => {
       if (!shoe?._id) {
@@ -1184,7 +1233,7 @@ export default function Home() {
             )}
           </View>
 
-          {/* Khung ảnh vuốt ngang kiểu TikTok Shop + bộ đếm 1/N */}
+          {/* Slide ảnh vuốt ngang và bộ đếm ảnh */}
           <View style={styles.carouselWrapper}>
             <FlatList
               ref={galleryListRef}
@@ -1255,7 +1304,7 @@ export default function Home() {
             </View>
           </View>
 
-          {/* Khối chọn SIZE giày (36 - 44) */}
+          {/* Chọn size giày (36 - 44) */}
           <View style={styles.sizeCard}>
             <View style={styles.qtyTopRow}>
               <Text style={styles.qtyTitle}>Chọn size giày</Text>
@@ -1283,7 +1332,7 @@ export default function Home() {
             </Text>
           </View>
 
-          {/* Khối chọn số lượng - / + hoặc nhập thẳng 100 */}
+          {/* Chọn số lượng đặt mua */}
           <View style={styles.qtyCard}>
             <View style={styles.qtyTopRow}>
               <Text style={styles.qtyTitle}>Số lượng đặt mua (đôi)</Text>
@@ -1353,7 +1402,7 @@ export default function Home() {
             </Text>
           </View>
 
-          {/* ================= PHẦN ĐÁNH GIÁ SAO, BÌNH LUẬN & REPORT ================= */}
+          {/* Đánh giá sao, bình luận, like & báo cáo vi phạm */}
           <View style={styles.reviewSection}>
             <View style={styles.reviewHeaderRow}>
               <Text style={styles.sectionTitle}>Đánh giá sản phẩm</Text>
@@ -1616,7 +1665,7 @@ export default function Home() {
             )}
           </View>
 
-          {/* ================= MỤC SẢN PHẨM TƯƠNG TỰ ================= */}
+          {/* Danh sách sản phẩm tương tự */}
           {similarShoes.length > 0 && (
             <View style={styles.similarSection}>
               <View style={styles.similarHeaderRow}>
@@ -1639,6 +1688,7 @@ export default function Home() {
           <View style={{ height: 86 }} />
         </ScrollView>
 
+        {/* Thanh thao tác thêm vào giỏ / mua ngay ở đáy trang chi tiết */}
         <View style={styles.bottomBar}>
           <TouchableOpacity
             style={styles.cartBtn}
@@ -1658,7 +1708,7 @@ export default function Home() {
           </TouchableOpacity>
         </View>
 
-        {/* Modal BÁO CÁO COMMENT SAI SỰ THẬT */}
+        {/* Modal báo cáo bình luận sai sự thật */}
         <Modal visible={reportModalVisible} animationType="fade" transparent>
           <View style={styles.modalOverlay}>
             <View style={[styles.modalBox, { marginHorizontal: 16 }]}>
@@ -1714,7 +1764,7 @@ export default function Home() {
           </View>
         </Modal>
 
-        {/* Modal SỬA GIÀY */}
+        {/* Modal sửa thông tin giày (Admin) */}
         <Modal visible={editVisible} animationType="slide" transparent>
           <View style={styles.modalOverlay}>
             <ScrollView contentContainerStyle={styles.modalScrollContent}>
@@ -2372,7 +2422,7 @@ export default function Home() {
         renderProfileScreen()
       )}
 
-      {/* Thanh điều hướng dưới cùng: Trang chủ | Giỏ hàng | Tôi */}
+      {/* Thanh điều hướng dưới cùng */}
       <View style={styles.tabBar}>
         <TouchableOpacity style={styles.tabItem} onPress={() => setActiveTab('home')}>
           <Text style={[styles.tabLabel, activeTab === 'home' && styles.tabLabelActive]}>
@@ -2393,7 +2443,7 @@ export default function Home() {
         </TouchableOpacity>
       </View>
 
-      {/* Modal ĐĂNG NHẬP / ĐĂNG KÝ */}
+      {/* Modal đăng nhập / đăng ký */}
       <Modal visible={authVisible} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <ScrollView contentContainerStyle={styles.modalScrollContent}>
@@ -2543,7 +2593,7 @@ export default function Home() {
         </View>
       </Modal>
 
-      {/* Modal THÊM GIÀY MỚI (chỉ Admin) */}
+      {/* Modal thêm giày mới (chỉ Admin) */}
       <Modal visible={addVisible} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <ScrollView contentContainerStyle={styles.modalScrollContent}>
