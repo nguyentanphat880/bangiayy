@@ -190,7 +190,6 @@ export default function Home() {
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
-  const [authRole, setAuthRole] = useState('customer');
   const [authAvatar, setAuthAvatar] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
@@ -738,7 +737,6 @@ export default function Home() {
     setAuthName('');
     setAuthEmail('');
     setAuthPassword('');
-    setAuthRole('customer');
     setAuthAvatar('');
     setAuthVisible(true);
   };
@@ -757,7 +755,7 @@ export default function Home() {
             name: authName.trim(),
             email: authEmail.trim(),
             password: authPassword,
-            role: authRole,
+            role: 'customer',
             avatar: authAvatar.trim(),
           }
         : {
@@ -2414,43 +2412,6 @@ export default function Home() {
 
               {isRegisterMode && (
                 <>
-                  <Text style={styles.inputLabel}>Loại tài khoản *</Text>
-                  <View style={styles.roleRow}>
-                    <TouchableOpacity
-                      style={[
-                        styles.roleChoiceBtn,
-                        authRole === 'customer' && styles.roleChoiceBtnActive,
-                      ]}
-                      onPress={() => setAuthRole('customer')}
-                    >
-                      <Text
-                        style={[
-                          styles.roleChoiceText,
-                          authRole === 'customer' && styles.roleChoiceTextActive,
-                        ]}
-                      >
-                        Khách hàng
-                      </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.roleChoiceBtn,
-                        authRole === 'admin' && styles.roleChoiceBtnActive,
-                      ]}
-                      onPress={() => setAuthRole('admin')}
-                    >
-                      <Text
-                        style={[
-                          styles.roleChoiceText,
-                          authRole === 'admin' && styles.roleChoiceTextActive,
-                        ]}
-                      >
-                        Admin (Quản lý)
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
                   <Text style={styles.inputLabel}>Ảnh đại diện (Avatar - không bắt buộc)</Text>
                   <View style={styles.avatarPickerRow}>
                     {authAvatar ? (
