@@ -23,7 +23,7 @@ import * as ImagePicker from 'expo-image-picker';
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
 // Địa chỉ API backend (sửa IP cho khớp máy chạy server Node.js/MongoDB)
-const SERVER_BASE_URL = 'http://192.168.1.17:3000';
+const SERVER_BASE_URL = 'http://192.168.1.59:3000';
 const API_URL = `${SERVER_BASE_URL}/api/products`;
 const UPLOAD_URL = `${SERVER_BASE_URL}/api/upload`;
 const LOGIN_URL = `${SERVER_BASE_URL}/api/auth/login`;
