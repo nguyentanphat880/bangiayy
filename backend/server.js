@@ -1,54 +1,78 @@
 // ==========================================
-// 1. KHỞI TẠO SERVER, UPLOAD ẢNH & MONGODB
+// 1. KHỞI TẠO SERVER, CẤU HÌNH & MONGODB
 // ==========================================
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const multer = require('multer');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const fs = require('fs');
-const path = require('path');
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const MONGO_URI = process.env.MONGO_URI;
+const JWT_SECRET = process.env.JWT_SECRET;
 
-// Tạo thư mục "uploads" nếu chưa tồn tại để lưu ảnh tải lên
+if (!MONGO_URI || !JWT_SECRET) {
+  console.error('Thiếu MONGO_URI hoặc JWT_SECRET trong file .env');
+  process.exit(1);
+}
+
+const SHOE_SIZES = ['36', '37', '38', '39', '40', '41', '42', '43', '44'];
+const ORDER_STATUSES = ['Chờ xác nhận', 'Đã xác nhận', 'Đang giao', 'Đã giao', 'Đã hủy'];
+const CANCELABLE_BY_USER = ['Chờ xác nhận', 'Đã xác nhận'];
+const FINAL_STATUSES = ['Đã giao', 'Đã hủy'];
+
 const uploadDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-// Cấu hình lưu file ảnh với tên duy nhất tránh ghi đè
+const MIME_TO_EXT = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase() || '.jpg';
-    const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`;
-    cb(null, uniqueName);
+    const ext = MIME_TO_EXT[file.mimetype] || '.jpg';
+    cb(null, `${Date.now()}-${crypto.randomInt(1e6)}${ext}`);
   },
 });
 
-// Giới hạn dung lượng tối đa 15MB cho file upload
 const upload = multer({
   storage,
   limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (MIME_TO_EXT[file.mimetype]) return cb(null, true);
+    cb(new Error('Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc GIF'));
+  },
 });
 
 app.use(cors());
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.json({ limit: '20mb' }));
+app.use(express.urlencoded({ limit: '20mb', extended: true }));
 app.use('/uploads', express.static(uploadDir));
 
-// Kết nối MongoDB Atlas
-const MONGO_URI =
-  'mongodb+srv://hheeheha_db_user:BbKIBRWIRjTEMTiN@cluster0.j3rremb.mongodb.net/shop_db?retryWrites=true&w=majority';
+const isId = (v) => mongoose.isValidObjectId(v);
+const validId = (...names) => (req, res, next) => {
+  for (const n of names) {
+    if (!isId(req.params[n])) return res.status(400).json({ error: 'Mã không hợp lệ' });
+  }
+  next();
+};
 
-mongoose
-  .connect(MONGO_URI)
-  .then(() => console.log('Đã kết nối MongoDB thành công!'))
-  .catch((err) => console.error('Lỗi kết nối MongoDB:', err));
-
-// Schema lưu lượt báo cáo bình luận sai sự thật
+// ==========================================
+// 2. SCHEMA
+// ==========================================
 const ReportSchema = new mongoose.Schema({
   userId: { type: String, required: true },
   userName: { type: String, default: 'Người dùng' },
@@ -56,7 +80,6 @@ const ReportSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
-// Schema đánh giá sao (1-5) và bình luận của từng sản phẩm
 const ReviewSchema = new mongoose.Schema({
   userId: { type: String, default: '' },
   userName: { type: String, default: 'Khách hàng' },
@@ -69,181 +92,61 @@ const ReviewSchema = new mongoose.Schema({
   updatedAt: { type: Date },
 });
 
-// Schema sản phẩm giày trong collection "products"
+ReviewSchema.set('toJSON', {
+  transform: (doc, ret) => {
+    ret.likes = Array.isArray(ret.likedBy) ? ret.likedBy.length : 0;
+    ret.reports = Array.isArray(ret.reports) ? ret.reports.length : 0;
+    delete ret.likedBy;
+    return ret;
+  },
+});
+
 const ProductSchema = new mongoose.Schema(
   {
-    name: String,
-    price: Number,
-    category: String,
-    note: String,
-    description: String,
-    image: String,
+    name: { type: String, required: true, trim: true },
+    price: { type: Number, required: true, min: 0 },
+    category: { type: String, default: 'Sneaker' },
+    note: { type: String, default: '' },
+    description: { type: String, default: '' },
+    image: { type: String, default: '' },
+    images: { type: [String], default: [] },
     gallery: [{ uri: String }],
     reviews: { type: [ReviewSchema], default: [] },
   },
   { collection: 'products' }
 );
-
 const Product = mongoose.model('Product', ProductSchema);
 
-// Dữ liệu mẫu 10 đôi giày phục vụ seed nhanh
-const SHOE_SEED_LIST = [
+const OrderSchema = new mongoose.Schema(
   {
-    name: 'Giày Thể Thao Vải Thoáng Khí Basic',
-    category: 'Chạy bộ',
-    price: 165000,
-    note: 'Giá rẻ sinh viên',
-    description: 'Thân giày lưới thoáng khí, đế phylon nhẹ chân, phù hợp đi bộ, tập thể dục và đi học hằng ngày.',
-    image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=800&q=80' },
+    id: { type: String, required: true, unique: true },
+    userId: { type: String, required: true, index: true },
+    userName: { type: String, default: 'Khách hàng' },
+    customerName: { type: String, default: 'Khách hàng' },
+    address: { type: String, default: '' },
+    items: [
+      {
+        _id: false,
+        productId: String,
+        name: String,
+        size: String,
+        price: Number,
+        quantity: Number,
+      },
     ],
-    reviews: [],
+    summary: { type: String, default: '' },
+    totalQty: { type: Number, default: 1 },
+    subtotalAmt: { type: Number, default: 0 },
+    discountAmt: { type: Number, default: 0 },
+    totalAmt: { type: Number, default: 0 },
+    voucherCode: { type: String, default: '' },
+    status: { type: String, enum: ORDER_STATUSES, default: 'Chờ xác nhận' },
+    cancelReason: { type: String, default: '' },
   },
-  {
-    name: 'Sneaker Cổ Thấp Trắng Đen Streetwear',
-    category: 'Sneaker',
-    price: 245000,
-    note: 'Bán chạy',
-    description: 'Form sneaker trẻ trung dễ phối quần jean, jogger hoặc short; đế cao su bám đường ổn định.',
-    image: 'https://images.unsplash.com/photo-1525966222134-fcfa99b8ae77?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1525966222134-fcfa99b8ae77?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'Sandal Quai Ngang Đế Dày Chống Trượt',
-    category: 'Sandal',
-    price: 135000,
-    note: 'Siêu nhẹ',
-    description: 'Quai bản to êm chân không gây cọ rát, đế chống trơn trượt tốt khi đi mưa hoặc dạo phố.',
-    image: 'https://images.unsplash.com/photo-1603487742131-4160ec999306?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1603487742131-4160ec999306?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'Sneaker Canvas Cổ Thấp Năng Động',
-    category: 'Sneaker',
-    price: 195000,
-    note: 'Giá tốt',
-    description: 'Chất vải canvas dày dặn, mũi giày bọc cao su chắc chắn, dễ vệ sinh và bền bỉ theo thời gian.',
-    image: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'Giày Lười Da PU Mềm Đi Làm',
-    category: 'Giày da',
-    price: 320000,
-    note: 'Lịch sự',
-    description: 'Kiểu dáng slip-on xỏ chân nhanh, lót trong êm ái, hợp mặc đi làm, đi họp hoặc dự tiệc nhẹ.',
-    image: 'https://images.unsplash.com/photo-1614252235316-8c857d38b5f4?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1614252235316-8c857d38b5f4?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'Nike Air Force 1 07 Triple White Auth',
-    category: 'Sneaker',
-    price: 2890000,
-    note: 'Hàng hiệu Auth',
-    description: 'Phiên bản Nike Air Force 1 kinh điển toàn trắng, da mịn cao cấp, đệm Air êm ái chuẩn auth fullbox.',
-    image: 'https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'Adidas Ultraboost Light Running Auth',
-    category: 'Chạy bộ',
-    price: 4250000,
-    note: 'Hàng hiệu Auth',
-    description: 'Đế Boost thế hệ nhẹ đàn hồi cao, upper Primeknit ôm chân, tối ưu cho chạy bộ đường dài và tập luyện.',
-    image: 'https://images.unsplash.com/photo-1606107557195-0e29a4b5b4aa?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1606107557195-0e29a4b5b4aa?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'New Balance 530 White Silver Auth',
-    category: 'Sneaker',
-    price: 2650000,
-    note: 'Hàng hiệu Auth',
-    description: 'Thiết kế retro running phối lưới bạc sang trọng, đệm ABZORB êm chân, cực hot cho cả nam và nữ.',
-    image: 'https://images.unsplash.com/photo-1539185441755-769473a23570?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1539185441755-769473a23570?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'Nike Dunk Low Retro Panda Auth',
-    category: 'Sneaker',
-    price: 3150000,
-    note: 'Hàng hiệu Auth',
-    description: 'Phối màu trắng đen biểu tượng dễ phối mọi outfit, cổ giày thấp linh hoạt, hàng chính hãng nguyên hộp.',
-    image: 'https://images.unsplash.com/photo-1552346154-21d32810aba3?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1552346154-21d32810aba3?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-  {
-    name: 'Giày Tây Oxford Da Bò Cao Cấp',
-    category: 'Giày da',
-    price: 2150000,
-    note: 'Cao cấp',
-    description: 'Chế tác từ da bò thật bóng đẹp, đường may tỉ mỉ, đế cao su chống trượt sang trọng cho công sở và sự kiện.',
-    image: 'https://images.unsplash.com/photo-1449505278894-297fdb3edbc1?auto=format&fit=crop&w=800&q=80',
-    gallery: [
-      { uri: 'https://images.unsplash.com/photo-1449505278894-297fdb3edbc1?auto=format&fit=crop&w=800&q=80' },
-    ],
-    reviews: [],
-  },
-];
+  { collection: 'orders', timestamps: true }
+);
+const Order = mongoose.model('Order', OrderSchema);
 
-// API upload ảnh qua multipart form-data hoặc base64
-app.post('/api/upload', upload.single('image'), (req, res) => {
-  try {
-    if (req.file) {
-      const imageUrl = `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
-      return res.json({ url: imageUrl });
-    }
-
-    const { base64, ext = 'jpg' } = req.body || {};
-    if (!base64 || typeof base64 !== 'string') {
-      return res.status(400).json({ error: 'Không nhận được dữ liệu ảnh' });
-    }
-
-    const cleanBase64 = base64.replace(/^data:image\/\w+;base64,/, '');
-    const safeExt = String(ext).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'jpg';
-    const fileName = `${Date.now()}-${Math.round(Math.random() * 1e6)}.${safeExt}`;
-    const filePath = path.join(uploadDir, fileName);
-
-    fs.writeFileSync(filePath, Buffer.from(cleanBase64, 'base64'));
-
-    const imageUrl = `${req.protocol}://${req.get('host')}/uploads/${fileName}`;
-    return res.json({ url: imageUrl });
-  } catch (err) {
-    console.error('Lỗi upload ảnh:', err);
-    return res.status(500).json({ error: 'Lỗi server khi upload ảnh' });
-  }
-});
-
-
-// ==========================================
-// 2. PHẦN NGƯỜI 3: ĐĂNG KÝ, ĐĂNG NHẬP & PHÂN QUYỀN (USER / ADMIN)
-// ==========================================
-
-// Schema tài khoản người dùng (phân biệt vai trò admin và customer)
 const UserSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -254,412 +157,544 @@ const UserSchema = new mongoose.Schema(
   },
   { collection: 'users', timestamps: true }
 );
-
 const User = mongoose.model('User', UserSchema);
 
-// Đăng ký tài khoản mới (mã hóa mật khẩu bằng bcrypt)
+// ==========================================
+// 3. VOUCHER
+// ==========================================
+const VOUCHERS = [
+  { code: 'FREESHIP30', minOrder: 300000, minOrders: 0, type: 'fixed', amount: 30000, maxDiscount: 30000 },
+  { code: 'GIAY50K', minOrder: 500000, minOrders: 0, type: 'fixed', amount: 50000, maxDiscount: 50000 },
+  { code: 'SNEAKER10', minOrder: 800000, minOrders: 0, type: 'percent', percent: 10, maxDiscount: 200000 },
+  { code: 'VIP150K', minOrder: 1200000, minOrders: 2, type: 'fixed', amount: 150000, maxDiscount: 150000 },
+  { code: 'DON3GIAM200', minOrder: 1500000, minOrders: 3, type: 'fixed', amount: 200000, maxDiscount: 200000 },
+];
+
+function evaluateVoucher(voucher, subtotal, activeOrderCount) {
+  if (!voucher) return { valid: false, discount: 0, reason: 'Mã không tồn tại' };
+  if (voucher.minOrders > 0 && activeOrderCount < voucher.minOrders) {
+    return { valid: false, discount: 0, reason: `Cần thêm ${voucher.minOrders - activeOrderCount} đơn` };
+  }
+  if (subtotal < voucher.minOrder) {
+    return { valid: false, discount: 0, reason: `Đơn tối thiểu ${voucher.minOrder.toLocaleString('vi-VN')}đ` };
+  }
+  const raw = voucher.type === 'percent' ? Math.round((subtotal * voucher.percent) / 100) : voucher.amount;
+  const discount = Math.min(subtotal, Math.min(raw, voucher.maxDiscount || raw));
+  return { valid: true, discount, reason: '' };
+}
+
+// ==========================================
+// 4. AUTH & RBAC
+// ==========================================
+const signToken = (user) =>
+  jwt.sign({ sub: String(user._id), role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '7d' });
+
+const publicUser = (u) => ({
+  _id: u._id,
+  name: u.name,
+  email: u.email,
+  role: u.role === 'admin' ? 'admin' : 'customer',
+  avatar: u.avatar || '',
+});
+
+function requireAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  try {
+    req.auth = jwt.verify(token, JWT_SECRET);
+    return next();
+  } catch {
+    return res.status(401).json({ error: 'Vui lòng đăng nhập' });
+  }
+}
+
+function requireAdmin(req, res, next) {
+  requireAuth(req, res, async () => {
+    if (req.auth.role !== 'admin') {
+      return res.status(403).json({ error: 'Chỉ Admin mới có quyền thực hiện' });
+    }
+    const u = await User.findById(req.auth.sub).select('role');
+    if (!u || u.role !== 'admin') {
+      return res.status(403).json({ error: 'Chỉ Admin mới có quyền thực hiện' });
+    }
+    return next();
+  });
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const isSafeAvatar = (v) => v === '' || /^https?:\/\//i.test(v) || v.startsWith('/uploads/');
+
 app.post('/api/auth/register', async (req, res) => {
   try {
-    const { name, email, password, role, avatar } = req.body || {};
-
+    const { name, email, password, avatar } = req.body || {};
     if (!name?.trim() || !email?.trim() || !password) {
-      return res.status(400).json({ error: 'Vui lòng nhập đầy đủ họ tên, email và mật khẩu' });
+      return res.status(400).json({ error: 'Thiếu họ tên, email hoặc mật khẩu' });
     }
-
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Mật khẩu phải ít nhất 6 ký tự' });
-    }
-
     const normalizedEmail = String(email).trim().toLowerCase();
-    const existing = await User.findOne({ email: normalizedEmail });
-    if (existing) {
-      return res.status(409).json({ error: 'Email này đã được đăng ký' });
+    if (!EMAIL_RE.test(normalizedEmail)) return res.status(400).json({ error: 'Email không hợp lệ' });
+    if (String(password).length < 6) return res.status(400).json({ error: 'Mật khẩu tối thiểu 6 ký tự' });
+
+    const cleanAvatar = typeof avatar === 'string' ? avatar.trim() : '';
+    if (!isSafeAvatar(cleanAvatar)) return res.status(400).json({ error: 'Avatar không hợp lệ' });
+
+    if (await User.findOne({ email: normalizedEmail })) {
+      return res.status(409).json({ error: 'Email đã được đăng ký' });
     }
 
-    const safeRole = role === 'admin' ? 'admin' : 'customer';
-    const hashedPassword = await bcrypt.hash(String(password), 10);
-
-    const createdUser = await User.create({
+    const created = await User.create({
       name: String(name).trim(),
       email: normalizedEmail,
-      password: hashedPassword,
-      role: safeRole,
-      avatar: typeof avatar === 'string' ? avatar.trim() : '',
+      password: await bcrypt.hash(String(password), 10),
+      role: 'customer',
+      avatar: cleanAvatar,
     });
 
-    return res.status(201).json({
-      _id: createdUser._id,
-      name: createdUser.name,
-      email: createdUser.email,
-      role: createdUser.role,
-      avatar: createdUser.avatar || '',
-    });
+    return res.status(201).json({ token: signToken(created), user: publicUser(created) });
   } catch (err) {
     console.error('Lỗi đăng ký:', err);
-    return res.status(500).json({ error: 'Lỗi server khi đăng ký tài khoản' });
+    return res.status(500).json({ error: 'Lỗi server khi đăng ký' });
   }
 });
 
-// Đăng nhập và trả về thông tin tài khoản kèm vai trò (role)
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body || {};
+    if (!email?.trim() || !password) return res.status(400).json({ error: 'Thiếu email hoặc mật khẩu' });
 
-    if (!email?.trim() || !password) {
-      return res.status(400).json({ error: 'Vui lòng nhập email và mật khẩu' });
-    }
-
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail });
-    if (!user) {
+    const user = await User.findOne({ email: String(email).trim().toLowerCase() });
+    if (!user || !(await bcrypt.compare(String(password), user.password))) {
       return res.status(401).json({ error: 'Email hoặc mật khẩu không đúng' });
     }
-
-    const isMatch = await bcrypt.compare(String(password), user.password);
-    if (!isMatch) {
-      return res.status(401).json({ error: 'Email hoặc mật khẩu không đúng' });
-    }
-
-    const normalizedRole = user.role === 'admin' ? 'admin' : 'customer';
-
-    return res.json({
-      _id: user._id,
-      name: user.name,
-      email: user.email,
-      role: normalizedRole,
-      avatar: user.avatar || '',
-    });
+    return res.json({ token: signToken(user), user: publicUser(user) });
   } catch (err) {
     console.error('Lỗi đăng nhập:', err);
     return res.status(500).json({ error: 'Lỗi server khi đăng nhập' });
   }
 });
 
-// Cập nhật ảnh đại diện (avatar) theo ID người dùng
-app.put('/api/users/:id/avatar', async (req, res) => {
+async function updateAvatar(req, res) {
   try {
-    const { avatar } = req.body || {};
-
-    if (!avatar || typeof avatar !== 'string') {
-      return res.status(400).json({ error: 'Thiếu đường dẫn ảnh avatar' });
+    const avatar = String(req.body?.avatar || '').trim();
+    if (!avatar || !isSafeAvatar(avatar)) return res.status(400).json({ error: 'Avatar không hợp lệ' });
+    if (req.params.id !== req.auth.sub && req.auth.role !== 'admin') {
+      return res.status(403).json({ error: 'Không có quyền đổi avatar tài khoản này' });
     }
-
-    const updated = await User.findByIdAndUpdate(
-      req.params.id,
-      { avatar: avatar.trim() },
-      { new: true }
-    );
-
-    if (!updated) {
-      return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
-    }
-
-    return res.json({
-      _id: updated._id,
-      name: updated.name,
-      email: updated.email,
-      role: updated.role === 'admin' ? 'admin' : 'customer',
-      avatar: updated.avatar || '',
-    });
+    const updated = await User.findByIdAndUpdate(req.params.id, { avatar }, { new: true });
+    if (!updated) return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+    return res.json(publicUser(updated));
   } catch (err) {
     console.error('Lỗi cập nhật avatar:', err);
     return res.status(500).json({ error: 'Lỗi server khi cập nhật avatar' });
   }
-});
-
+}
+app.put('/api/users/:id/avatar', requireAuth, validId('id'), updateAvatar);
+app.patch('/api/users/:id/avatar', requireAuth, validId('id'), updateAvatar);
 
 // ==========================================
-// 3. PHẦN NGƯỜI 2: DỮ LIỆU SẢN PHẨM GIÀY (PHỤC VỤ SIZE, SỐ LƯỢNG & SẢN PHẨM TƯƠNG TỰ)
+// 5. UPLOAD ẢNH
 // ==========================================
-
-// Lấy danh sách tất cả sản phẩm giày (dùng cho danh sách chính & lọc sản phẩm tương tự)
-app.get('/api/products', async (req, res) => {
+app.post('/api/upload', requireAuth, upload.single('image'), async (req, res) => {
   try {
-    const items = await Product.find();
-    res.json(items);
+    if (req.file) {
+      const url = `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
+      return res.json({ url, imageUrl: url });
+    }
+    const { base64, ext = 'jpg' } = req.body || {};
+    if (!base64 || typeof base64 !== 'string') return res.status(400).json({ error: 'Thiếu dữ liệu ảnh' });
+
+    const safeExt = String(ext).replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    if (!MIME_TO_EXT[`image/${safeExt === 'jpg' ? 'jpeg' : safeExt}`]) {
+      return res.status(400).json({ error: 'Định dạng ảnh không hợp lệ' });
+    }
+
+    const buffer = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
+    if (!buffer.length || buffer.length > 15 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Ảnh rỗng hoặc vượt quá 15MB' });
+    }
+
+    const fileName = `${Date.now()}-${crypto.randomInt(1e6)}.${safeExt}`;
+    await fs.promises.writeFile(path.join(uploadDir, fileName), buffer);
+    const url = `${req.protocol}://${req.get('host')}/uploads/${fileName}`;
+    return res.json({ url, imageUrl: url });
   } catch (err) {
-    console.error('Lỗi lấy dữ liệu:', err);
-    res.status(500).json({ error: 'Lỗi server khi lấy danh sách sản phẩm' });
+    console.error('Lỗi upload ảnh:', err);
+    return res.status(500).json({ error: 'Lỗi server khi upload ảnh' });
   }
 });
 
-// Thêm mới sản phẩm giày
-app.post('/api/products', async (req, res) => {
+// ==========================================
+// 6. SẢN PHẨM GIÀY
+// ==========================================
+const SHOE_SEED_LIST = [
+  {
+    name: 'Nike Air Force 1 07 Triple White Auth',
+    category: 'Sneaker',
+    price: 2890000,
+    note: 'Hàng hiệu Auth',
+    description: 'Sneaker cổ thấp trắng, đệm Air êm ái.',
+    image: 'https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?auto=format&fit=crop&w=800&q=80',
+    images: ['https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?auto=format&fit=crop&w=800&q=80'],
+  },
+  {
+    name: 'Adidas Ultraboost Light Running Auth',
+    category: 'Chạy bộ',
+    price: 4250000,
+    note: 'Chạy êm 10km',
+    description: 'Đế Boost đàn hồi cao, upper thoáng khí.',
+    image: 'https://images.unsplash.com/photo-1606107557195-0e29a4b5b4aa?auto=format&fit=crop&w=800&q=80',
+    images: ['https://images.unsplash.com/photo-1606107557195-0e29a4b5b4aa?auto=format&fit=crop&w=800&q=80'],
+  },
+  {
+    name: 'Jordan Zion 3 Basketball',
+    category: 'Bóng rổ',
+    price: 2350000,
+    note: 'Bật nhảy',
+    description: 'Giày bóng rổ ôm chân, bám sân tốt.',
+    image: 'https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?auto=format&fit=crop&w=800&q=80',
+    images: ['https://images.unsplash.com/photo-1600185365483-26d7a4cc7519?auto=format&fit=crop&w=800&q=80'],
+  },
+  {
+    name: 'Classic Leather Chelsea Boots',
+    category: 'Boots / Da',
+    price: 1380000,
+    note: 'Da thật',
+    description: 'Chelsea boots cổ chun, đế chống trượt.',
+    image: 'https://images.unsplash.com/photo-1608256246200-53e635b5b65f?auto=format&fit=crop&w=800&q=80',
+    images: ['https://images.unsplash.com/photo-1608256246200-53e635b5b65f?auto=format&fit=crop&w=800&q=80'],
+  },
+  {
+    name: 'Nike Calm Slide Black',
+    category: 'Dép / Slide',
+    price: 690000,
+    note: 'Êm chân',
+    description: 'Dép đúc nguyên khối nhẹ, chống trơn.',
+    image: 'https://images.unsplash.com/photo-1603487742131-4160ec999306?auto=format&fit=crop&w=800&q=80',
+    images: ['https://images.unsplash.com/photo-1603487742131-4160ec999306?auto=format&fit=crop&w=800&q=80'],
+  },
+];
+
+function pickProductFields(body = {}, { partial = false } = {}) {
+  const out = {};
+  if (body.name !== undefined || !partial) {
+    const name = String(body.name || '').trim();
+    if (!name) throw new Error('Vui lòng nhập tên giày');
+    out.name = name.slice(0, 200);
+  }
+  if (body.price !== undefined || !partial) {
+    const price = Number(body.price);
+    if (!Number.isFinite(price) || price < 0) throw new Error('Giá không hợp lệ');
+    out.price = price;
+  }
+  for (const key of ['category', 'note', 'description', 'image']) {
+    if (body[key] !== undefined) out[key] = String(body[key]).trim().slice(0, 2000);
+  }
+  if (Array.isArray(body.images)) {
+    out.images = body.images.filter((u) => typeof u === 'string' && u.trim()).slice(0, 10);
+  }
+  return out;
+}
+
+app.get('/api/products', async (req, res) => {
   try {
-    const created = await Product.create(req.body);
+    res.json(await Product.find());
+  } catch (err) {
+    console.error('Lỗi lấy sản phẩm:', err);
+    res.status(500).json({ error: 'Lỗi server' });
+  }
+});
+
+app.post('/api/products', requireAdmin, async (req, res) => {
+  try {
+    const created = await Product.create(pickProductFields(req.body));
     res.status(201).json(created);
   } catch (err) {
-    console.error('Lỗi thêm sản phẩm:', err);
     res.status(400).json({ error: err.message || 'Không thêm được sản phẩm' });
   }
 });
 
-// Cập nhật thông tin sản phẩm theo ID
-app.put('/api/products/:id', async (req, res) => {
+app.delete('/api/products/all', requireAdmin, async (req, res) => {
+  try {
+    const result = await Product.deleteMany({});
+    res.json({ message: 'Đã xóa toàn bộ sản phẩm', deletedCount: result.deletedCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/products/seed-shoes', requireAdmin, async (req, res) => {
+  try {
+    await Product.deleteMany({});
+    const inserted = await Product.insertMany(SHOE_SEED_LIST);
+    res.status(201).json({ count: inserted.length, products: inserted });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/products/:id', requireAdmin, validId('id'), async (req, res) => {
   try {
     const updated = await Product.findByIdAndUpdate(
       req.params.id,
-      req.body,
+      pickProductFields(req.body, { partial: true }),
       { new: true, runValidators: true }
     );
-
-    if (!updated) {
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
-    }
-
+    if (!updated) return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     res.json(updated);
   } catch (err) {
-    console.error('Lỗi cập nhật sản phẩm:', err);
     res.status(400).json({ error: err.message || 'Không cập nhật được sản phẩm' });
   }
 });
 
-// Xóa sản phẩm theo ID
-app.delete('/api/products/:id', async (req, res) => {
+app.delete('/api/products/:id', requireAdmin, validId('id'), async (req, res) => {
   try {
     const deleted = await Product.findByIdAndDelete(req.params.id);
-
-    if (!deleted) {
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
-    }
-
+    if (!deleted) return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     res.json({ message: 'Đã xóa thành công', id: deleted._id });
   } catch (err) {
-    console.error('Lỗi xóa sản phẩm:', err);
     res.status(500).json({ error: 'Lỗi server khi xóa sản phẩm' });
   }
 });
 
-// Xóa toàn bộ sản phẩm
-app.delete('/api/products/all', async (req, res) => {
+// ==========================================
+// 7. ĐƠN HÀNG
+// ==========================================
+app.get('/api/orders', requireAuth, async (req, res) => {
   try {
-    const result = await Product.deleteMany({});
-    res.json({ message: 'Đã xóa sạch sản phẩm cũ', deletedCount: result.deletedCount });
+    const filter = req.auth.role === 'admin'
+      ? (req.query.userId ? { userId: String(req.query.userId) } : {})
+      : { userId: req.auth.sub };
+    res.json(await Order.find(filter).sort({ createdAt: -1 }).limit(100));
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Lỗi server khi lấy đơn hàng' });
   }
 });
 
-// Xóa dữ liệu cũ và nạp lại 10 mẫu giày
-app.post('/api/products/seed-shoes', async (req, res) => {
+app.post('/api/orders', requireAuth, async (req, res) => {
   try {
-    await Product.deleteMany({});
-    const inserted = await Product.insertMany(SHOE_SEED_LIST);
-    res.status(201).json({
-      message: 'Đã xóa dữ liệu cũ và nạp danh sách giày thành công',
-      count: inserted.length,
-      products: inserted,
+    const { items, address, voucherCode } = req.body || {};
+    const cleanAddress = String(address || '').trim();
+    if (!cleanAddress) return res.status(400).json({ error: 'Vui lòng nhập địa chỉ nhận hàng' });
+    if (!Array.isArray(items) || !items.length) return res.status(400).json({ error: 'Giỏ hàng trống' });
+
+    for (const it of items) {
+      if (!isId(it?.productId)) return res.status(400).json({ error: 'Sản phẩm không hợp lệ' });
+      if (!SHOE_SIZES.includes(String(it.size))) return res.status(400).json({ error: `Size ${it.size} không hợp lệ` });
+      const q = Number(it.quantity);
+      if (!Number.isInteger(q) || q < 1 || q > 20) return res.status(400).json({ error: 'Số lượng không hợp lệ' });
+    }
+
+    const ids = [...new Set(items.map((it) => String(it.productId)))];
+    const products = await Product.find({ _id: { $in: ids } }).select('name price');
+    const byId = new Map(products.map((p) => [String(p._id), p]));
+
+    const lines = items.map((it) => {
+      const p = byId.get(String(it.productId));
+      if (!p) throw new Error('Có sản phẩm không tồn tại');
+     return {
+  productId: String(p._id),
+  name: p.name,
+  size: String(it.size),
+  price: Number(p.price) || 0,
+  quantity: Number(it.quantity),
+};
     });
+
+    const subtotalAmt = lines.reduce((s, l) => s + l.price * l.quantity, 0);
+    const totalQty = lines.reduce((s, l) => s + l.quantity, 0);
+
+    let discountAmt = 0;
+    let appliedCode = '';
+    const code = String(voucherCode || '').trim().toUpperCase();
+    if (code) {
+      const activeOrderCount = await Order.countDocuments({ userId: req.auth.sub, status: { $ne: 'Đã hủy' } });
+      const evalRes = evaluateVoucher(VOUCHERS.find((v) => v.code === code), subtotalAmt, activeOrderCount);
+      if (!evalRes.valid) return res.status(400).json({ error: evalRes.reason });
+      discountAmt = evalRes.discount;
+      appliedCode = code;
+    }
+
+    const user = await User.findById(req.auth.sub).select('name');
+    const summary = lines.map((l) => `${l.name} (${l.size} x${l.quantity})`).join(', ');
+
+    const created = await Order.create({
+      id: `DH${crypto.randomInt(100000, 1000000)}`,
+      userId: req.auth.sub,
+      userName: user?.name || req.auth.name || 'Khách hàng',
+      customerName: user?.name || req.auth.name || 'Khách hàng',
+      address: cleanAddress,
+      items: lines,
+      summary,
+      totalQty,
+      subtotalAmt,
+      discountAmt,
+      totalAmt: Math.max(0, subtotalAmt - discountAmt),
+      voucherCode: appliedCode,
+      status: 'Chờ xác nhận',
+    });
+
+    return res.status(201).json(created);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(400).json({ error: err.message || 'Không lưu được đơn hàng' });
   }
 });
 
-
-// ==========================================
-// 4. PHẦN NGƯỜI 1: ĐÁNH GIÁ SAO, BÌNH LUẬN, LIKE, BÁO CÁO & KIỂM DUYỆT ADMIN
-// ==========================================
-
-// Gửi đánh giá sao (1-5) và bình luận mới cho sản phẩm
-app.post('/api/products/:id/reviews', async (req, res) => {
+app.patch('/api/orders/:id/cancel', requireAuth, validId('id'), async (req, res) => {
   try {
-    const { userId, userName, userAvatar, rating, comment } = req.body || {};
-    const numRating = Number(rating);
-
-    if (!numRating || numRating < 1 || numRating > 5) {
-      return res.status(400).json({ error: 'Vui lòng chọn số sao từ 1 đến 5' });
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+    const isOwner = order.userId === req.auth.sub;
+    const isAdmin = req.auth.role === 'admin';
+    if (!isOwner && !isAdmin) return res.status(403).json({ error: 'Không có quyền hủy đơn' });
+    if (FINAL_STATUSES.includes(order.status)) return res.status(409).json({ error: 'Đơn đã kết thúc' });
+    if (!isAdmin && !CANCELABLE_BY_USER.includes(order.status)) {
+      return res.status(409).json({ error: 'Không thể hủy đơn đang giao' });
     }
 
-    if (!comment || !String(comment).trim()) {
-      return res.status(400).json({ error: 'Vui lòng nhập nội dung bình luận' });
-    }
+    order.status = 'Đã hủy';
+    order.cancelReason = String(req.body?.cancelReason || 'Khách hủy đơn').trim().slice(0, 300);
+    await order.save();
+    return res.json(order);
+  } catch (err) {
+    return res.status(500).json({ error: 'Lỗi server khi hủy đơn' });
+  }
+});
+app.patch('/api/orders/:id/status', requireAdmin, validId('id'), async (req, res) => {
+  try {
+    const status = String(req.body?.status || '');
+    if (!ORDER_STATUSES.includes(status)) return res.status(400).json({ error: 'Trạng thái không hợp lệ' });
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+    if (FINAL_STATUSES.includes(order.status)) return res.status(409).json({ error: 'Đơn đã kết thúc' });
+    order.status = status;
+    await order.save();
+    return res.json(order);
+  } catch (err) {
+    return res.status(500).json({ error: 'Lỗi server khi cập nhật trạng thái' });
+  }
+});
+// ==========================================
+// 8. ĐÁNH GIÁ & BÌNH LUẬN
+// ==========================================
+async function loadProductAndReview(req, res, needReview = true) {
+  const product = await Product.findById(req.params.id);
+  if (!product) {
+    res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
+    return {};
+  }
+  if (!needReview) return { product };
+  const review = product.reviews.id(req.params.reviewId);
+  if (!review) {
+    res.status(404).json({ error: 'Không tìm thấy bình luận' });
+    return {};
+  }
+  return { product, review };
+}
 
-    const product = await Product.findById(req.params.id);
-    if (!product) {
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
-    }
+app.post('/api/products/:id/reviews', requireAuth, validId('id'), async (req, res) => {
+  try {
+    const rating = Number(req.body?.rating);
+    const comment = String(req.body?.comment || '').trim();
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ error: 'Số sao 1-5' });
+    if (!comment) return res.status(400).json({ error: 'Thiếu bình luận' });
 
+    const { product } = await loadProductAndReview(req, res, false);
+    if (!product) return;
+
+    const user = await User.findById(req.auth.sub).select('name avatar');
     product.reviews.unshift({
-      userId: String(userId || ''),
-      userName: String(userName || 'Khách hàng').trim(),
-      userAvatar: typeof userAvatar === 'string' ? userAvatar.trim() : '',
-      rating: numRating,
-      comment: String(comment).trim(),
-      likedBy: [],
-      reports: [],
-      createdAt: new Date(),
+      userId: req.auth.sub,
+      userName: user?.name || req.auth.name || 'Khách hàng',
+      userAvatar: user?.avatar || '',
+      rating,
+      comment: comment.slice(0, 1000),
     });
-
     await product.save();
     return res.status(201).json(product);
   } catch (err) {
-    console.error('Lỗi gửi đánh giá:', err);
     return res.status(500).json({ error: 'Lỗi server khi lưu đánh giá' });
   }
 });
 
-// Sửa bình luận (chỉ chính chủ sở hữu userId mới sửa được)
-app.put('/api/products/:id/reviews/:reviewId', async (req, res) => {
+app.put('/api/products/:id/reviews/:reviewId', requireAuth, validId('id', 'reviewId'), async (req, res) => {
   try {
-    const { userId, comment, rating } = req.body || {};
+    const comment = String(req.body?.comment || '').trim();
+    if (!comment) return res.status(400).json({ error: 'Thiếu bình luận' });
+    const { product, review } = await loadProductAndReview(req, res);
+    if (!review) return;
+    if (review.userId !== req.auth.sub) return res.status(403).json({ error: 'Chỉ sửa được bình luận của bạn' });
 
-    if (!userId) {
-      return res.status(401).json({ error: 'Thiếu thông tin tài khoản' });
-    }
-
-    if (!comment || !String(comment).trim()) {
-      return res.status(400).json({ error: 'Nội dung bình luận không được để trống' });
-    }
-
-    const product = await Product.findById(req.params.id);
-    if (!product) {
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
-    }
-
-    const review = product.reviews.id(req.params.reviewId);
-    if (!review) {
-      return res.status(404).json({ error: 'Không tìm thấy bình luận' });
-    }
-
-    if (!review.userId || String(review.userId) !== String(userId)) {
-      return res.status(403).json({
-        error: 'Bạn chỉ có thể sửa bình luận của chính mình',
-      });
-    }
-
-    review.comment = String(comment).trim();
-    if (rating !== undefined) {
-      const r = Number(rating);
-      if (r >= 1 && r <= 5) {
-        review.rating = r;
-      }
-    }
+    review.comment = comment.slice(0, 1000);
+    const r = Number(req.body?.rating);
+    if (Number.isInteger(r) && r >= 1 && r <= 5) review.rating = r;
     review.updatedAt = new Date();
-
     await product.save();
     return res.json(product);
   } catch (err) {
-    console.error('Lỗi sửa bình luận:', err);
     return res.status(500).json({ error: 'Lỗi server khi sửa bình luận' });
   }
 });
 
-// Thích hoặc bỏ thích bình luận
-app.post('/api/products/:id/reviews/:reviewId/like', async (req, res) => {
+app.post('/api/products/:id/reviews/:reviewId/like', requireAuth, validId('id', 'reviewId'), async (req, res) => {
   try {
-    const { userId } = req.body || {};
-
-    if (!userId) {
-      return res.status(401).json({ error: 'Vui lòng đăng nhập để thích bình luận' });
-    }
-
-    const product = await Product.findById(req.params.id);
-    if (!product) {
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
-    }
-
-    const review = product.reviews.id(req.params.reviewId);
-    if (!review) {
-      return res.status(404).json({ error: 'Không tìm thấy bình luận' });
-    }
-
-    const uid = String(userId);
-    const list = Array.isArray(review.likedBy) ? review.likedBy : [];
-    const idx = list.indexOf(uid);
-    if (idx >= 0) {
-      list.splice(idx, 1);
-    } else {
-      list.push(uid);
-    }
-    review.likedBy = list;
-
+    const { product, review } = await loadProductAndReview(req, res);
+    if (!review) return;
+    const idx = review.likedBy.indexOf(req.auth.sub);
+    if (idx >= 0) review.likedBy.splice(idx, 1);
+    else review.likedBy.push(req.auth.sub);
     await product.save();
     return res.json(product);
   } catch (err) {
-    console.error('Lỗi thích bình luận:', err);
     return res.status(500).json({ error: 'Lỗi server khi thích bình luận' });
   }
 });
 
-// Báo cáo bình luận sai sự thật / vi phạm
-app.post('/api/products/:id/reviews/:reviewId/report', async (req, res) => {
+app.post('/api/products/:id/reviews/:reviewId/report', requireAuth, validId('id', 'reviewId'), async (req, res) => {
   try {
-    const { userId, userName, reason } = req.body || {};
+    const { product, review } = await loadProductAndReview(req, res);
+    if (!review) return;
+    if (review.userId === req.auth.sub) return res.status(400).json({ error: 'Không thể tự báo cáo' });
+    if (review.reports.some((rp) => rp.userId === req.auth.sub)) return res.status(409).json({ error: 'Đã báo cáo trước đó' });
 
-    if (!userId) {
-      return res.status(401).json({ error: 'Vui lòng đăng nhập để báo cáo bình luận' });
-    }
-
-    const product = await Product.findById(req.params.id);
-    if (!product) {
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
-    }
-
-    const review = product.reviews.id(req.params.reviewId);
-    if (!review) {
-      return res.status(404).json({ error: 'Không tìm thấy bình luận' });
-    }
-
-    if (review.userId && String(review.userId) === String(userId)) {
-      return res.status(400).json({ error: 'Bạn không thể tự báo cáo bình luận của chính mình' });
-    }
-
-    const reports = Array.isArray(review.reports) ? review.reports : [];
-    const alreadyReported = reports.some((rp) => String(rp.userId) === String(userId));
-    if (alreadyReported) {
-      return res.status(409).json({ error: 'Bạn đã báo cáo bình luận này trước đó rồi' });
-    }
-
-    reports.push({
-      userId: String(userId),
-      userName: String(userName || 'Người dùng').trim(),
-      reason: String(reason || 'Thông tin sai sự thật').trim(),
-      createdAt: new Date(),
+    review.reports.push({
+      userId: req.auth.sub,
+      userName: req.auth.name || 'Người dùng',
+      reason: String(req.body?.reason || 'Thông tin sai sự thật').trim().slice(0, 300),
     });
-    review.reports = reports;
-
     await product.save();
     return res.json(product);
   } catch (err) {
-    console.error('Lỗi báo cáo bình luận:', err);
-    return res.status(500).json({ error: 'Lỗi server khi gửi báo cáo' });
+    return res.status(500).json({ error: 'Lỗi server khi báo cáo' });
   }
 });
 
-// Admin xóa bình luận vi phạm khỏi MongoDB
-app.delete('/api/products/:id/reviews/:reviewId', async (req, res) => {
+app.delete('/api/products/:id/reviews/:reviewId', requireAdmin, validId('id', 'reviewId'), async (req, res) => {
   try {
-    const { userId } = req.body || {};
-
-    if (!userId) {
-      return res.status(401).json({ error: 'Thiếu thông tin tài khoản' });
-    }
-
-    const adminUser = await User.findById(userId);
-    if (!adminUser || adminUser.role !== 'admin') {
-      return res.status(403).json({ error: 'Chỉ Admin mới có quyền xóa bình luận vi phạm' });
-    }
-
-    const product = await Product.findById(req.params.id);
-    if (!product) {
-      return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
-    }
-
-    const review = product.reviews.id(req.params.reviewId);
-    if (!review) {
-      return res.status(404).json({ error: 'Không tìm thấy bình luận' });
-    }
-
+    const { product, review } = await loadProductAndReview(req, res);
+    if (!review) return;
     review.deleteOne();
     await product.save();
     return res.json(product);
   } catch (err) {
-    console.error('Lỗi xóa bình luận:', err);
     return res.status(500).json({ error: 'Lỗi server khi xóa bình luận' });
   }
 });
 
-// Khởi động server Express
+// ==========================================
+// 9. KHỞI ĐỘNG
+// ==========================================
+app.use('/api', (req, res) => res.status(404).json({ error: 'Không tìm thấy API' }));
+
+mongoose
+  .connect(MONGO_URI)
+  .then(async () => {
+    console.log('Đã kết nối MongoDB thành công!');
+    if ((await Product.estimatedDocumentCount()) === 0) {
+      await Product.insertMany(SHOE_SEED_LIST);
+      console.log(`Đã nạp ${SHOE_SEED_LIST.length} mẫu giày`);
+    }
+  })
+  .catch((err) => console.error('Lỗi kết nối MongoDB:', err.message));
+
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server đang chạy tại http://localhost:${PORT}`);
 });
